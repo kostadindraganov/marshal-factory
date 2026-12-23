@@ -86,8 +86,20 @@ async function handle(intent: IntentRow) {
       return { recheck: recheck.request() };
     case "open_t3":
       return openT3(intent.job_id!);
-    case "approve_merge":
-      return { approval: await approveMerge(intent.job_id!, approveDetailSchema.parse(JSON.parse(intent.detail ?? "null"))), synced: await writeBackPass() };
+    case "approve_merge": {
+      const detail = approveDetailSchema.parse(JSON.parse(intent.detail ?? "null"));
+      const approval = await approveMerge(intent.job_id!, detail);
+      // A board approval GitHub refused puts the task back in review with the reason.
+      if (detail.via === "kaneo" && ("blocked" in approval || "refused" in approval)) {
+        const [row] = await db.select().from(jobs).where(eq(jobs.id, intent.job_id!));
+        if (row) {
+          const { parseJob, sourceFor } = await import("../lib/sources");
+          const job = parseJob(row);
+          await sourceFor(job.source).approvalRefused?.(job, "blocked" in approval ? approval.blocked : approval.refused);
+        }
+      }
+      return { approval, synced: await writeBackPass() };
+    }
     case "request_changes": {
       const feedback = feedbackDetailSchema.parse(JSON.parse(intent.detail ?? "null"));
       if (feedback.from === "panel") return { changes: await requestChanges(intent.job_id, feedback) };
@@ -208,6 +220,8 @@ async function tick() {
     stopsReconciled: await isolated(() => ops.reconcileStops()),
     stopsDelivered: await isolated(() => ops.deliverStops()),
     pullRequests: await isolated(ops.checkPullRequests),
+    // Board approvals (Kaneo Done / approve label) become approve_merge intents.
+    boardApprovals: await isolated(() => ops.reconcileBoardApprovals()),
     // Before the merge decisions, so a run that just opened its PR is decided on its latest cost.
     reconciled: await isolated(ops.reconcileUsage),
     // After the PR check, so a merged or conflicting PR has already left pr.

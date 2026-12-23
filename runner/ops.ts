@@ -1010,3 +1010,30 @@ export async function reconcileStops({
   }
   return unknown.length === 0 ? stopped : { unknown: unknown.join("; "), ...(stopped.length > 0 && { stopped }) };
 }
+
+/**
+ * Board approvals: a source whose board can approve a PR (Kaneo: Done column, approve label)
+ * records the same approve_merge intent the inbox records. Only jobs in pr are offered, so a
+ * Done the factory itself wrote after merging approves nothing.
+ */
+export async function reconcileBoardApprovals({ sources = allSources() }: { sources?: readonly SourceAdapter<JobSource>[] } = {}) {
+  const approved: { key: string; via: string }[] = [];
+  const unknown: string[] = [];
+  for (const source of sources) {
+    if (!source.approvals) continue;
+    const open = parseJobs(
+      await db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.source, source.source), eq(jobs.stage, "pr"), or(await mine(), isNull(jobs.machine_id)))),
+    );
+    if (open.length === 0) continue;
+    try {
+      for (const { job, via } of await source.approvals(open)) approved.push({ key: job.key, via });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      unknown.push(sources.length > 1 ? `${source.source}: ${message}` : message);
+    }
+  }
+  return unknown.length === 0 ? approved : { unknown: unknown.join("; "), ...(approved.length > 0 && { approved }) };
+}

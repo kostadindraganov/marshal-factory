@@ -200,7 +200,7 @@ export async function decideMerges({ now = Date.now(), only }: { now?: number; o
 
 export type Approval = { merged: string } | { blocked: string } | { refused: string };
 
-const APPROVED_IN = { inbox: "the inbox", run_detail: "run detail" } as const satisfies Record<ApproveDetail["via"], string>;
+const APPROVED_IN = { inbox: "the inbox", run_detail: "run detail", kaneo: "the Kaneo board" } as const satisfies Record<ApproveDetail["via"], string>;
 
 /**
  * Merges a PR the owner approved in the inbox or in run detail, through the merge service like

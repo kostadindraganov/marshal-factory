@@ -1,7 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type * as schema from "../../db/schema";
-import { jobs } from "../../db/schema";
+import { intents, jobs } from "../../db/schema";
 import { loadConfig, type FactoryLimits } from "../config";
 import type { Stage } from "../events";
 import { attemptBranch, jobKey } from "../factory";
@@ -23,14 +24,22 @@ export const KANEO_COLUMNS = {
 
 type Job = AnyJob<"kaneo">;
 const FAILED_LABEL = "factory-failed";
+/** Putting this label on a task whose PR waits for review approves the merge (Kostadin, 2026-12-23). */
+export const APPROVE_LABEL = "approve";
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const hasLabel = (task: KaneoTask, label: string) => (task.labels ?? []).some((l) => same(l.name, label));
 export const kaneoKey = (task: Pick<KaneoTask, "number">) => jobKey("SF", task.number ?? 0);
 
 /** Why Kaneo says a claimed task should stop, or undefined while it is still the factory's. */
-export function kaneoStopReason(task: KaneoTask | undefined, label: string, recordedState?: string | null): string | undefined {
+export function kaneoStopReason(
+  task: KaneoTask | undefined,
+  label: string,
+  recordedState?: string | null,
+  stage?: Stage,
+): string | undefined {
   if (!task) return "the task was deleted in Kaneo";
-  if (task.status === KANEO_COLUMNS.done) return "task moved to Done in Kaneo";
+  // At the PR stage Done is the owner's approval (see planKaneoApproval), not a stop.
+  if (task.status === KANEO_COLUMNS.done && stage !== "pr") return "task moved to Done in Kaneo";
   // A just-claimed task still sits in Ready until announceClaim moves it; that is
   // not a move back. Only stop when we had already recorded In Progress/In Review.
   const hadMoved = recordedState === KANEO_COLUMNS.inProgress || recordedState === KANEO_COLUMNS.inReview;
@@ -40,6 +49,23 @@ export function kaneoStopReason(task: KaneoTask | undefined, label: string, reco
   // getTask omits labels; only a labels array without the label means it was removed.
   if (Array.isArray(task.labels) && !hasLabel(task, label)) return `the ${label} label was removed in Kaneo`;
   return undefined;
+}
+
+export type KaneoApprovalVia = "done" | "label";
+type ApprovalJob = Pick<Job, "stage" | "pr_url" | "source_state">;
+
+/**
+ * How the board approved this job's PR, or null. Only a job in pr with an open PR can be
+ * approved this way: Done after the factory's own merge (stage merged) and Done/label in any
+ * other stage approve nothing. A Done the factory already recorded (recorded state done, from
+ * an approval it took or its own merge write-back) is not a fresh approval.
+ */
+export function planKaneoApproval(job: ApprovalJob, task: KaneoTask | undefined): KaneoApprovalVia | null {
+  if (!task || job.stage !== "pr" || !job.pr_url) return null;
+  if (job.source_state.approvalIntentId) return null;
+  if (task.status === KANEO_COLUMNS.done && job.source_state.state !== KANEO_COLUMNS.done) return "done";
+  if (hasLabel(task, APPROVE_LABEL)) return "label";
+  return null;
 }
 
 type WaitingJob = Pick<Job, "external_id" | "stage_event_id" | "question" | "source_state" | "delivered_reply_ids">;
@@ -75,7 +101,7 @@ type WriteBack = {
   question?: boolean;
 };
 
-/** What reaches Kaneo when a job enters a stage. Merged stops at In Review: Done is Jarvis/Kostadin only. */
+/** What reaches Kaneo when a job enters a stage. Merged moves the task to Done. */
 export const kaneoWriteBack = (factoryLabel: string): Partial<Record<Stage, WriteBack>> => ({
   pr: {
     status: KANEO_COLUMNS.inReview,
@@ -201,6 +227,7 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
             labels: (t.labels ?? []).map((l) => l.name),
             factoryCommentIds: [],
             questionCommentId: null,
+            approvalIntentId: null,
           },
         }));
     },
@@ -229,6 +256,12 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
         await applyLabels(d, job.writeback.taskId, action.labels);
         if (action.comment) await postComment(d, job, action.comment(job), action.question);
         if (action.status) await recordState(d, job, action.status);
+        if (transition.stage === "pr") {
+          await d.db
+            .update(jobs)
+            .set({ source_state: sql`jsonb_set(${jobs.source_state}, '{approvalIntentId}', 'null'::jsonb)` })
+            .where(eq(jobs.id, job.id));
+        }
         return true;
       } catch (error) {
         if (gone(error)) throw new SourceGoneError((error as Error).message);
@@ -258,7 +291,7 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
         } catch (error) {
           if (!gone(error)) throw error;
         }
-        const reason = kaneoStopReason(task, d.limits.label, job.source_state.state);
+        const reason = kaneoStopReason(task, d.limits.label, job.source_state.state, job.stage);
         if (reason) wanted.push({ job, reason });
       }
       return wanted;
@@ -273,9 +306,78 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
         if (!gone(error)) throw error;
         return { stop: true, reopen: false };
       }
-      const reason = kaneoStopReason(task, d.limits.label, KANEO_COLUMNS.inProgress);
+      const [row] = await d.db.select({ stage: jobs.stage }).from(jobs).where(eq(jobs.external_id, externalId));
+      const reason = kaneoStopReason(task, d.limits.label, KANEO_COLUMNS.inProgress, row?.stage);
       if (!reason) return { stop: false };
       return { stop: true, reopen: task!.status === KANEO_COLUMNS.inProgress };
+    },
+
+    async approvals(open) {
+      const prJobs = open.filter((j) => j.stage === "pr" && j.pr_url);
+      if (prJobs.length === 0) return [];
+      const d = await deps();
+      await labelId(d, APPROVE_LABEL); // the label exists on the board even before first use
+      const tasks = new Map((await d.client.listTasks(d.projectId)).map((t) => [t.id, t]));
+      const approved: { job: Job; via: string }[] = [];
+      for (const job of prJobs) {
+        const task = tasks.get(job.external_id);
+        const via = planKaneoApproval(job, task);
+        if (!via || !task) continue;
+        // Idempotent: an unhandled board approval for this job is reused, never duplicated.
+        const [openIntent] = await d.db
+          .select({ id: intents.id, detail: intents.detail })
+          .from(intents)
+          .where(and(eq(intents.job_id, job.id), eq(intents.kind, "approve_merge"), isNull(intents.handled_at)));
+        let intentId = openIntent && (openIntent.detail ?? "").includes('"via":"kaneo"') ? openIntent.id : null;
+        if (!intentId) {
+          intentId = `kaneo:approve_merge:${randomUUID()}`;
+          await d.db
+            .insert(intents)
+            .values({
+              id: intentId,
+              kind: "approve_merge",
+              job_id: job.id,
+              pr_url: job.pr_url,
+              detail: JSON.stringify({ actor: "kaneo board", headSha: null, via: "kaneo" }),
+              created_at: new Date(),
+            })
+            .onConflictDoNothing();
+        }
+        await d.db
+          .update(jobs)
+          .set({ source_state: sql`jsonb_set(${jobs.source_state}, '{approvalIntentId}', to_jsonb(${intentId}::text))` })
+          .where(eq(jobs.id, job.id));
+        if (via === "label") {
+          for (const instance of (task.labels ?? []).filter((l) => same(l.name, APPROVE_LABEL))) {
+            await d.client.detachLabel(instance.id);
+          }
+        } else {
+          await recordState(d, job, KANEO_COLUMNS.done);
+        }
+        await postComment(
+          d,
+          job,
+          via === "done"
+            ? "Approved from the Kaneo board (moved to Done) — Kokimoto Factory is merging the pull request."
+            : "Approved from the Kaneo board (approve label) — Kokimoto Factory is merging the pull request.",
+        );
+        approved.push({ job, via });
+      }
+      return approved;
+    },
+
+    async approvalRefused(job, reason) {
+      const d = await deps();
+      const [row] = await d.db.select({ stage: jobs.stage }).from(jobs).where(eq(jobs.id, job.id));
+      if (row?.stage !== "pr") return; // merged meanwhile; Done is right
+      await d.client.setStatus(job.writeback.taskId, KANEO_COLUMNS.inReview);
+      await d.db
+        .update(jobs)
+        .set({
+          source_state: sql`jsonb_set(jsonb_set(${jobs.source_state}, '{state}', to_jsonb(${KANEO_COLUMNS.inReview}::text)), '{approvalIntentId}', 'null'::jsonb)`,
+        })
+        .where(eq(jobs.id, job.id));
+      await postComment(d, job, `The board approval could not merge the pull request: ${reason}\n\nBack in In Review — approve again from the board, the inbox, or GitHub once it is fixed.`);
     },
 
     async note(job, _key, body) {

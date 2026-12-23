@@ -25,6 +25,8 @@ const kaneo = {
     labels: z.array(z.string()),
     factoryCommentIds: z.array(z.string()).default([]),
     questionCommentId: z.string().nullable().default(null),
+    /** The board-approval intent already recorded for this PR episode; cleared on refusal. */
+    approvalIntentId: z.string().nullable().default(null),
   }),
 };
 

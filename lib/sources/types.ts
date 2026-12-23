@@ -61,6 +61,10 @@ export interface SourceAdapter<S extends JobSource> {
   /** What a waiting job needs from what the source shows: wait, close, or resume with the new replies. */
   replies(job: Job<S>): Promise<ResumePlan>;
   acknowledgeReplies(job: Job<S>, replyIds: readonly string[]): Promise<void>;
+  /** Board approvals (Kaneo: moved to Done, or the approve label) recorded as approve_merge intents. */
+  approvals?(jobs: readonly Job<S>[]): Promise<{ job: Job<S>; via: string }[]>;
+  /** A board approval GitHub refused: put the item back where review happens, with the reason. */
+  approvalRefused?(job: Job<S>, reason: string): Promise<void>;
   /** Of these jobs, the ones the source says should stop, with why. A failed read throws and decides nothing. */
   stopWanted(jobs: readonly Job<S>[]): Promise<{ job: Job<S>; reason: StopReason }[]>;
   /** Re-reads the source before a stop intent is acted on, so an unrelated change does not stop a run. */

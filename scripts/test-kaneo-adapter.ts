@@ -1,6 +1,6 @@
 // Planted tests for the Kaneo adapter mapping. Run: bun scripts/test-kaneo-adapter.ts
 import assert from "node:assert";
-import { KANEO_COLUMNS, kaneoKey, kaneoStopReason, kaneoWriteBack, planKaneoResume } from "../lib/sources/kaneo";
+import { APPROVE_LABEL, KANEO_COLUMNS, kaneoKey, kaneoStopReason, kaneoWriteBack, planKaneoApproval, planKaneoResume } from "../lib/sources/kaneo";
 import type { KaneoTask } from "../lib/kaneo";
 
 const task = (over: Partial<KaneoTask>): KaneoTask => ({
@@ -38,7 +38,7 @@ const job = {
   external_id: "t1",
   stage_event_id: "e1",
   question: "Which DB?",
-  source_state: { state: "in-progress", labels: ["factory"], factoryCommentIds: ["q1", "c0"], questionCommentId: "q1" },
+  source_state: { state: "in-progress", labels: ["factory"], factoryCommentIds: ["q1", "c0"], questionCommentId: "q1", approvalIntentId: null },
   delivered_reply_ids: [] as string[],
 };
 const comments = [
@@ -60,5 +60,30 @@ assert.equal(
   }).kind,
   "wait",
 );
+
+
+// Board approval: Done or the approve label at the PR stage approves; anything else does not.
+const prJob = {
+  stage: "pr" as const,
+  pr_url: "https://github.com/x/y/pull/1",
+  source_state: { state: "in-review", labels: ["factory"], factoryCommentIds: [], questionCommentId: null, approvalIntentId: null },
+};
+assert.equal(planKaneoApproval(prJob, task({ status: KANEO_COLUMNS.done })), "done");
+assert.equal(planKaneoApproval(prJob, task({ status: KANEO_COLUMNS.inReview, labels: [{ id: "a", name: APPROVE_LABEL }] })), "label");
+assert.equal(planKaneoApproval(prJob, task({ status: KANEO_COLUMNS.inReview })), null);
+// The factory's own Done after merging (stage merged) approves nothing again.
+assert.equal(planKaneoApproval({ ...prJob, stage: "merged" as const }, task({ status: KANEO_COLUMNS.done })), null);
+// Done while implementing approves nothing (and still stops the run).
+assert.equal(planKaneoApproval({ ...prJob, stage: "implementing" as const }, task({ status: KANEO_COLUMNS.done })), null);
+assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.done }), "factory", "in-progress", "implementing")!, /Done/);
+// Done at the PR stage is approval, not a stop; an already-recorded approval is not repeated.
+assert.equal(kaneoStopReason(task({ status: KANEO_COLUMNS.done }), "factory", "in-review", "pr"), undefined);
+assert.equal(planKaneoApproval({ ...prJob, source_state: { ...prJob.source_state, state: "done" } }, task({ status: KANEO_COLUMNS.done })), null);
+assert.equal(
+  planKaneoApproval({ ...prJob, source_state: { ...prJob.source_state, approvalIntentId: "kaneo:approve_merge:x" } }, task({ status: KANEO_COLUMNS.done })),
+  null,
+);
+// No PR, no approval.
+assert.equal(planKaneoApproval({ ...prJob, pr_url: null }, task({ status: KANEO_COLUMNS.done })), null);
 
 console.log("kaneo adapter tests: PASS");

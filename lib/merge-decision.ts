@@ -34,7 +34,7 @@ export const MERGE_METHODS = ["squash", "merge", "rebase"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
 /** Where a factory merge started: the timer's own decision, or the owner's approval in the inbox or in run detail. */
-export const MERGE_VIAS = ["auto", "inbox", "run_detail"] as const;
+export const MERGE_VIAS = ["auto", "inbox", "run_detail", "kaneo"] as const;
 export type MergeVia = (typeof MERGE_VIAS)[number];
 
 export const WATCH_STATES = ["watching", "green", "expired", "reverted", "revert_failed"] as const;
