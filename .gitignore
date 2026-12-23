@@ -11,3 +11,6 @@ next-env.d.ts
 /out/
 .neon
 .neon
+
+# local secrets, never commit
+config.json
