@@ -28,7 +28,7 @@ const hasLabel = (task: KaneoTask, label: string) => (task.labels ?? []).some((l
 export const kaneoKey = (task: Pick<KaneoTask, "number">) => jobKey("SF", task.number ?? 0);
 
 /** Why Kaneo says a claimed task should stop, or undefined while it is still the factory's. */
-export function kaneoStopReason(task: KaneoTask | undefined, label: string, recordedState?: string): string | undefined {
+export function kaneoStopReason(task: KaneoTask | undefined, label: string, recordedState?: string | null): string | undefined {
   if (!task) return "the task was deleted in Kaneo";
   if (task.status === KANEO_COLUMNS.done) return "task moved to Done in Kaneo";
   // A just-claimed task still sits in Ready until announceClaim moves it; that is
@@ -272,7 +272,7 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
         if (!gone(error)) throw error;
         return { stop: true, reopen: false };
       }
-      const reason = kaneoStopReason(task, d.limits.label, job.source_state.state);
+      const reason = kaneoStopReason(task, d.limits.label, KANEO_COLUMNS.inProgress);
       if (!reason) return { stop: false };
       return { stop: true, reopen: task!.status === KANEO_COLUMNS.inProgress };
     },

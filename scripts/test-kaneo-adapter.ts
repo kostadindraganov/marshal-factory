@@ -13,15 +13,16 @@ const task = (over: Partial<KaneoTask>): KaneoTask => ({
 });
 
 // Key mapping
-assert.equal(kaneoKey(task({})), "FO-124");
+assert.equal(kaneoKey(task({})), "SF-124");
 
 // Stop mapping: label removed / moved back / done stop; in-progress+label runs.
 assert.equal(kaneoStopReason(task({}), "factory"), undefined);
 assert.match(kaneoStopReason(task({ labels: [] }), "factory")!, /label was removed/);
-assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.ready }), "factory")!, /moved back/);
-assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.backlog }), "factory")!, /moved back/);
+assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.ready }), "factory", KANEO_COLUMNS.inProgress)!, /moved back/);
+assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.backlog }), "factory", KANEO_COLUMNS.inProgress)!, /moved back/);
 assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.done }), "factory")!, /Done/);
 assert.match(kaneoStopReason(undefined, "factory")!, /deleted/);
+assert.equal(kaneoStopReason(task({ status: KANEO_COLUMNS.ready }), "factory", KANEO_COLUMNS.ready), undefined);
 
 // Write-back: PR and merged land in In Review, never Done; failed requeues to Ready without factory label.
 const table = kaneoWriteBack("factory");

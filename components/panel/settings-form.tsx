@@ -51,7 +51,7 @@ function UntrackedWarning({ name, tracking }: { name: string; tracking: Exclude<
   );
 }
 
-const EXECUTION_LABELS: Record<Execution, string> = { local: "This Mac", modal: "Cloud" };
+const EXECUTION_LABELS: Record<Execution, string> = { local: "This server (marshal-sf-v2)", modal: "Cloud" };
 
 type Check = { tone: "ok" | "warn" | "missing"; label: ReactNode; howTo?: ReactNode };
 
