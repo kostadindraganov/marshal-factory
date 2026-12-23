@@ -113,7 +113,11 @@ export const factorySchema = z
 export type FactoryLimits = z.infer<typeof factorySchema>;
 
 const configSchema = z.object({
-  linearApiKey: z.string().min(1),
+  linearApiKey: z.string().optional(),
+  kaneoApiKey: z.string().optional(),
+  kaneoBaseUrl: z.string().default("https://dashboard.kokimoto.net"),
+  kaneoProjectId: z.string().default("l03oktdmv53u9lywcy685oq3"),
+  kaneoWorkspaceId: z.string().default("RiMgnkVHNjtk2R1ByT9M3AVVFKKOMTUo"),
   ingestUrl: z.url(),
   secret: z.string().min(1),
   factory: factorySchema,

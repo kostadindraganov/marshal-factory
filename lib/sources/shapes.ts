@@ -17,7 +17,18 @@ const linear = {
   }),
 };
 
-const SHIPPED = { linear } satisfies Record<string, SourceShape>;
+const kaneo = {
+  label: "Kaneo",
+  writeback: z.object({ kind: z.literal("kaneo"), taskId: z.string().min(1) }),
+  sourceState: z.object({
+    state: z.string().nullable(),
+    labels: z.array(z.string()),
+    factoryCommentIds: z.array(z.string()).default([]),
+    questionCommentId: z.string().nullable().default(null),
+  }),
+};
+
+const SHIPPED = { linear, kaneo } satisfies Record<string, SourceShape>;
 
 /** The sources the factory ships. Regressions register a fake one beside them (registerSource in ./index). */
 export type JobSource = keyof typeof SHIPPED;

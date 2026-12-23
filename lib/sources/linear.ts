@@ -172,7 +172,7 @@ export type LinearDeps = {
 async function runtimeDeps(): Promise<LinearDeps> {
   const config = loadConfig();
   const { db } = await import("../../db/client");
-  return { client: linearClient(config.linearApiKey), db, limits: config.factory };
+  return { client: linearClient(config.linearApiKey ?? ""), db, limits: config.factory };
 }
 
 type Team = Awaited<ReturnType<LinearClient["team"]>>;
@@ -587,7 +587,7 @@ const uploadFetch: typeof fetch = (input, init) => {
 };
 
 const localizeImages = (job: { key: string }, text: string) =>
-  localizeLinearImages(text, { apiKey: loadConfig().linearApiKey, dir: join(/* turbopackIgnore: true */ ATTACHMENTS_DIR, job.key), fetch: uploadFetch });
+  localizeLinearImages(text, { apiKey: loadConfig().linearApiKey ?? "", dir: join(/* turbopackIgnore: true */ ATTACHMENTS_DIR, job.key), fetch: uploadFetch });
 
 const uploadFromEnv = (image: ImageFile) => {
   const key = process.env.LINEAR_API_KEY;

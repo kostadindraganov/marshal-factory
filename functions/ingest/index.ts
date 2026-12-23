@@ -1,5 +1,4 @@
 import { timingSafeEqual } from "node:crypto";
-import { attachDatabasePool } from "@neon/functions";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
@@ -11,7 +10,6 @@ import type { JobSource } from "../../lib/sources/types";
 import { githubIntent, githubPushIntent, verifyGithub, type IntentDraft } from "../../lib/webhooks";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
-attachDatabasePool(pool);
 const db = drizzle(pool, { schema });
 
 function authorized(request: Request) {

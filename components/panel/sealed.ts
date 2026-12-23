@@ -1,38 +1,64 @@
-import type { SealedLiveQuery } from "@neon/realtime/client";
-import { useLiveQuery } from "@neon/realtime-react";
-import { useCallback, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { liveUpdates } from "@/lib/live-mode";
 
+// Local live updates: the /api/live/* routes return fresh rows; the panel
+// polls them (replaces Neon Realtime). Feed shape is unchanged for callers.
 export type Feed<Row> = {
   initialData: Row[];
-  /** Null when live updates are off for this build. */
-  sealedQuery: SealedLiveQuery<Row> | null;
+  sealedQuery: unknown | null;
 };
 
 export type FeedStatus = "live" | "connecting" | "off";
 
-/** Renewals must seal the same query, so each live query keeps its own route. */
-async function fetchSealed<Row>(path: string) {
-  const res = await fetch(path, { method: "POST" });
-  if (!res.ok) {
-    throw new Error(`Could not fetch the sealed query (${res.status})`);
+const POLL_MS = 4000;
+const DATE_KEYS = /(?:_at|At|_date|Date)$/;
+
+/** JSON rows carry ISO strings where SSR rows carry Dates; revive them. */
+function revive<Row>(rows: Row[]): Row[] {
+  for (const row of rows as Record<string, unknown>[]) {
+    if (!row || typeof row !== "object") continue;
+    for (const [key, value] of Object.entries(row)) {
+      if (typeof value === "string" && DATE_KEYS.test(key) && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+        row[key] = new Date(value);
+      }
+    }
   }
-  return (await res.json()) as SealedLiveQuery<Row>;
+  return rows;
 }
 
 function useLiveFeed<Row>(feed: Feed<Row>, path: string) {
-  if (!feed.sealedQuery) throw new Error(`live updates are on but ${path} was not sealed`);
-  // Server re-renders hand over a fresh sealed object for the same query; keep the first.
-  const [query] = useState(feed.sealedQuery);
-  const refreshQuery = useCallback(() => fetchSealed<Row>(path), [path]);
-  const live = useLiveQuery(query, { refreshQuery, initialData: feed.initialData });
-  const status: FeedStatus = live.status === "live" ? "live" : "connecting";
-  return { rows: live.data ?? feed.initialData, status };
+  const [rows, setRows] = useState(feed.initialData);
+  const [status, setStatus] = useState<FeedStatus>("connecting");
+  const first = useRef(true);
+  useEffect(() => {
+    let stopped = false;
+    const poll = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const res = await fetch(path, { method: "POST" });
+        if (!res.ok) throw new Error(String(res.status));
+        const data = (await res.json()) as { rows?: Row[] };
+        if (!stopped && Array.isArray(data.rows)) {
+          setRows(revive(data.rows));
+          setStatus("live");
+        }
+      } catch {
+        if (!stopped) setStatus("connecting");
+      }
+    };
+    if (first.current) first.current = false;
+    const timer = setInterval(() => void poll(), POLL_MS);
+    void poll();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [path]);
+  return { rows, status };
 }
 
 function useServerFeed<Row>(feed: Feed<Row>) {
   return { rows: feed.initialData, status: "off" as FeedStatus };
 }
 
-// liveUpdates is fixed at build time, so every render calls the same hook.
 export const useFeed = liveUpdates ? useLiveFeed : useServerFeed;

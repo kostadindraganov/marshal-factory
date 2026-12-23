@@ -59,6 +59,10 @@
     "unrs-resolver"
   ],
   "trustedDependencies": [
+    "cbor-extract",
+    "core-js",
+    "esbuild",
+    "protobufjs",
     "sharp",
     "unrs-resolver"
   ]

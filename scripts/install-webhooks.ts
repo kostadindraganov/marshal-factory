@@ -9,7 +9,7 @@ const config = loadConfig();
 async function linear<T>(query: string, variables: object, schema: z.ZodType<T>) {
   const res = await fetch("https://api.linear.app/graphql", {
     method: "POST",
-    headers: { authorization: config.linearApiKey, "content-type": "application/json" },
+    headers: { authorization: config.linearApiKey ?? "", "content-type": "application/json" },
     body: JSON.stringify({ query, variables }),
   });
   const json = (await res.json()) as { data?: unknown; errors?: unknown };

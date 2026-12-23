@@ -9,8 +9,6 @@ import { join } from "node:path";
 process.chdir(join(import.meta.dirname, ".."));
 process.loadEnvFile(".env.local");
 
-const { createRealtime } = await import("@neon/realtime/server");
-const { drizzleAdapter } = await import("@neon/realtime-drizzle");
 const { and, asc, eq, getTableColumns, isNull } = await import("drizzle-orm");
 const { db } = await import("../db/client");
 const { intents, jobs } = await import("../db/schema");
@@ -35,7 +33,6 @@ const { baseImageIdle, rebuildBaseImage, stopBaseImage } = await import("./base-
 const { advanceOnboarding, onboardRepo, repoPushed, requestRebuild } = await import("./onboarding");
 const { repoPushDetailSchema } = await import("../lib/webhooks");
 const { notifySlack, sendSlackTest, slackFromEnv } = await import("./slack");
-const { keepSubscribed } = await import("./realtime");
 type IntentRow = typeof intents.$inferSelect;
 
 const machine = await thisMachine();
@@ -271,49 +268,18 @@ await serial("reconcile", startupReconcile);
 void beat();
 takeIntents(await openIntents());
 
-const connectRealtime = () =>
-  createRealtime({
-    url: process.env.NEON_REALTIME_URL!,
-    secret: process.env.NEON_REALTIME_SECRET!,
-    db: new URL(process.env.DATABASE_URL!).pathname.slice(1),
-    adapter: drizzleAdapter(),
-    logLevel: "warn",
-    logger: (entry) => log("realtime:diagnostic", { diagnostic: entry.event, ...("error" in entry && { error: String(entry.error) }) }),
-  });
-type Realtime = ReturnType<typeof connectRealtime>;
-
-/**
- * Realtime does not promise every change, so a snapshot is read as the current state: open
- * intents are taken, and this machine's jobs whose stage has not reached their source yet get a
- * write-back. An intent snapshot only says something changed; the intents are read again with
- * their job's owner, which routing needs.
- */
-async function subscribe(realtime: Realtime) {
-  const intentsLive = await realtime.subscribe(
-    db.select(getTableColumns(intents)).from(intents).where(isNull(intents.handled_at)).orderBy(asc(intents.created_at)),
-  );
-  intentsLive.onChange((snapshot) => {
-    if (snapshot.status === "live") void openIntents().then(takeIntents);
-  });
-  const jobsLive = await realtime.subscribe(db.select(getTableColumns(jobs)).from(jobs).where(eq(jobs.machine_id, machine.id)));
-  jobsLive.onChange((snapshot) => {
-    if (snapshot.status !== "live") return;
-    const rows = snapshot.data ?? [];
-    if (rows.some((i) => i.stage_event_id && i.stage_event_id !== i.synced_event_id)) {
-      void serial("writeBack", writeBackPass);
-    }
-    // A thread's own session start can bind it (ingest), outside bindThread; deliver its stop now.
-    if (rows.some(stopDeliverable)) void serial("deliverStops", () => ops.deliverStops());
-  });
-  return [intentsLive, jobsLive];
+// Local wakeups: poll intents and this machine's jobs every few seconds
+// (replaces Neon Realtime; the 90s tick remains the backstop).
+async function pollWakeups() {
+  void openIntents().then(takeIntents);
+  const rows = await db.select(getTableColumns(jobs)).from(jobs).where(eq(jobs.machine_id, machine.id));
+  if (rows.some((i) => i.stage_event_id && i.stage_event_id !== i.synced_event_id)) {
+    void serial("writeBack", writeBackPass);
+  }
+  if (rows.some(stopDeliverable)) void serial("deliverStops", () => ops.deliverStops());
 }
-const realtime = keepSubscribed({
-  connect: connectRealtime,
-  subscribe,
-  log: (detail) => log("realtime", detail),
-  schedule: (run, ms) => void setTimeout(run, ms),
-});
-await realtime.start();
+const wakeupTimer = setInterval(() => void pollWakeups().catch((e) => log("wakeup:error", { error: String(e) })), 5000);
+void pollWakeups();
 
 const hourlyCleanup = everyAtMost(3_600_000, () => ops.cleanup());
 const labelSync = ops.config.factory.syncLinearLabels ? everyAtMost(86_400_000, () => syncOverrideLabels()) : undefined;
@@ -336,7 +302,7 @@ setInterval(() => {
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     log("stop", { signal });
-    realtime.close();
+    clearInterval(wakeupTimer);
     // A rebuild in flight is ended, not waited for: the next start builds again from the tick.
     void Promise.all([queue.idle(), stopBaseImage()]).finally(() => process.exit(0));
   });
