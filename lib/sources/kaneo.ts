@@ -92,13 +92,13 @@ export const kaneoWriteBack = (factoryLabel: string): Partial<Record<Stage, Writ
   },
   waiting: {
     question: true,
-    comment: (j) => `marshal-factory stopped and needs an answer before it can continue:\n\n${j.question ?? j.stage_summary}`,
+    comment: (j) => `Kokimoto Factory stopped and needs an answer before it can continue:\n\n${j.question ?? j.stage_summary}`,
   },
   failed: {
     status: KANEO_COLUMNS.ready,
     labels: { add: [FAILED_LABEL], remove: [factoryLabel] },
     comment: (j) =>
-      `marshal-factory gave up on this task (attempt ${j.attempt}): ${j.stage_summary}\n\nAdd the \`${factoryLabel}\` label again to retry.`,
+      `Kokimoto Factory gave up on this task (attempt ${j.attempt}): ${j.stage_summary}\n\nAdd the \`${factoryLabel}\` label again to retry.`,
   },
   merged: {
     status: KANEO_COLUMNS.inReview,
@@ -214,8 +214,8 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
         d,
         job,
         job.attempt > 1
-          ? `Picked up by marshal-factory again (attempt ${job.attempt}, branch ${attemptBranch(job.key, job.attempt)}).`
-          : "Picked up by marshal-factory.",
+          ? `Picked up by Kokimoto Factory again (attempt ${job.attempt}, branch ${attemptBranch(job.key, job.attempt)}).`
+          : "Picked up by Kokimoto Factory.",
       );
       await recordState(d, job, KANEO_COLUMNS.inProgress);
     },
