@@ -284,6 +284,11 @@ The order matters: a pin change without a rebuild leaves Modal jobs queued until
 
 - **Canary.** `bun scripts/canary.ts` (or `bun scripts/rollout.ts --canary` after the rollout) files one fixed ticket on `ski043/factory-playground` (`--repo` picks another) and follows its job. The ticket asks for a static `demo/index.html` page, served on localhost, opened and screenshotted with the `playwright` browser, verified with `factory-verify`, and a PR. It runs on Modal (the **Runs on** label) and carries the `review` label, a hard limit on the merge decision, so its PR is handed over and never merges, even on a repo set to auto. It passes when the job ran in a sandbox, its PR is open, the `pr` report attached at least one screenshot, the agent's evidence at the PR head is clean with every check passed, and the decision handed over. It fails at once when the job fails, asks a question or merges, and after `--timeout-minutes` (60) otherwise. The PR and the Linear issue stay open; close both once you have looked.
 
+
+## Control MCP (Archestra)
+
+`mcp/factory-control.ts` is the factory control MCP for Jarvis/BOSS/agents in Archestra: jobs and inbox state, create_task, job_action (approve_merge only with the owner explicit approval), every per-repository panel setting via get/update_repository_settings, repository admin (add, retry onboarding, rebuild image), and every global Settings field via get/update_factory_settings (default harness/model, execution, Slack notifications incl. quiet hours, Slack test). Partial updates, panel validation. Secret values are never read or written through it (repo secret names only); saving secret values stays in the panel. It runs as `marshal-factory-control-mcp.service` on 127.0.0.1:3010 behind Tailscale Serve :8444, Bearer token from `~/.config/marshal-factory/control-mcp.env` (also in Archestra Credential Store, org scope).
+
 ## Testing
 
 `bun run test:regressions` runs every `scripts/*-regressions.ts` against a Neon branch it creates from production for that run, and deletes the branch when the run ends. The branch expires after 2 hours, so a crashed run cannot leak one. Pass a name prefix to run a subset, for example `bun run test:regressions ingest`. It needs the `neon` CLI signed in, and the project id from `.neon` or `NEON_PROJECT_ID`.
