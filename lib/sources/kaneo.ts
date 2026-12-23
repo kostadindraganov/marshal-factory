@@ -11,8 +11,8 @@ import type { Job as AnyJob, FileDraft, FiledJob, Reply, ResumePlan, SourceAdapt
 import { SourceGoneError } from "./types";
 
 // Kaneo board adapter: Software Factory project, columns are status slugs.
-// Ready = to-do with the factory label; claim moves to in-progress; PR and
-// merged both land in in-review (Done is only ever set by Jarvis/Kostadin).
+// Ready = to-do with the factory label; claim moves to in-progress; PR lands
+// in in-review; merged moves to Done automatically (Kostadin, 2026-12-23).
 export const KANEO_COLUMNS = {
   backlog: "backlog",
   ready: "to-do",
@@ -101,8 +101,8 @@ export const kaneoWriteBack = (factoryLabel: string): Partial<Record<Stage, Writ
       `Kokimoto Factory gave up on this task (attempt ${j.attempt}): ${j.stage_summary}\n\nAdd the \`${factoryLabel}\` label again to retry.`,
   },
   merged: {
-    status: KANEO_COLUMNS.inReview,
-    comment: (j) => `marshal-factory merged ${j.pr_url ?? "the pull request"}. Done is set by Jarvis/Kostadin.`,
+    status: KANEO_COLUMNS.done,
+    comment: (j) => `Kokimoto Factory merged ${j.pr_url ?? "the pull request"}.`,
   },
 });
 

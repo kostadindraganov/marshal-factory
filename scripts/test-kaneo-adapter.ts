@@ -25,11 +25,10 @@ assert.match(kaneoStopReason(undefined, "factory")!, /deleted/);
 assert.equal(kaneoStopReason(task({ status: KANEO_COLUMNS.ready }), "factory", KANEO_COLUMNS.ready), undefined);
 assert.equal(kaneoStopReason({ ...task({}), labels: undefined }, "factory", KANEO_COLUMNS.inProgress), undefined);
 
-// Write-back: PR and merged land in In Review, never Done; failed requeues to Ready without factory label.
+// Write-back: PR lands in In Review, merged moves to Done; failed requeues to Ready without factory label.
 const table = kaneoWriteBack("factory");
 assert.equal(table.pr?.status, KANEO_COLUMNS.inReview);
-assert.equal(table.merged?.status, KANEO_COLUMNS.inReview);
-assert.notEqual(table.merged?.status, KANEO_COLUMNS.done);
+assert.equal(table.merged?.status, KANEO_COLUMNS.done);
 assert.equal(table.failed?.status, KANEO_COLUMNS.ready);
 assert.deepEqual(table.failed?.labels, { add: ["factory-failed"], remove: ["factory"] });
 assert.equal(table.waiting?.question, true);
