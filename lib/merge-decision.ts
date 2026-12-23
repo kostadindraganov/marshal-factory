@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MergeAssessment } from "./assessment";
+import { blockingFindings, codexReviewSchema, MAX_CODEX_ROUNDS, type CodexReviewRecord } from "./codex-review";
 import { headEvidenceSchema, notVerifiedWhy, shortSha, type HeadEvidence } from "./evidence";
 import { uiFiles } from "./screenshots";
 
@@ -18,9 +19,13 @@ export const CHECKS_TIMEOUT_MS = 60 * 60_000;
 export const DEFAULT_NO_CI_GRACE_MS = 5 * 60_000;
 export const REVIEW_LABEL = "review";
 
-/** `requireBugbot` false means the repo has no Bugbot: its review is neither awaited nor read. */
-export type RepoPolicy = { autonomy: Autonomy; requireBugbot: boolean };
-export const DEFAULT_POLICY: RepoPolicy = { autonomy: "off", requireBugbot: true };
+/**
+ * `requireBugbot` false means the repo has no Bugbot: its review is neither awaited nor read.
+ * `codexReview` on means Codex reviews every PR as the second model, and its review replaces
+ * Bugbot's for this repo: Bugbot is neither awaited nor read, whatever `requireBugbot` says.
+ */
+export type RepoPolicy = { autonomy: Autonomy; requireBugbot: boolean; codexReview: boolean };
+export const DEFAULT_POLICY: RepoPolicy = { autonomy: "off", requireBugbot: true, codexReview: false };
 
 export const MERGE_OUTCOMES = ["merge", "handover", "pending"] as const;
 export type MergeOutcome = (typeof MERGE_OUTCOMES)[number];
@@ -120,6 +125,8 @@ export const mergeDecisionSchema = z.object({
   evidence: headEvidenceSchema.optional(),
   /** The runner's own run of the checks at headSha in the job's sandbox; at most one per head. */
   verification: verificationSchema.optional(),
+  /** The second-model (Codex) review of headSha; absent when the repo has it off or no review ran yet. */
+  codexReview: codexReviewSchema.optional(),
 });
 export type MergeDecision = z.infer<typeof mergeDecisionSchema>;
 
@@ -137,6 +144,8 @@ export type PrFacts = {
   /** Every check run and commit status on the head, Bugbot's aside; pending also when none reported yet, none once the repo has no CI. */
   checks: CheckState;
   bugbot: { review: BugbotReview; findings: readonly BugbotFinding[] };
+  /** The Codex review of this head; null/absent when the repo has Codex review off. */
+  codexReview?: CodexReviewRecord | null;
   files: readonly ChangedFile[];
 };
 
@@ -169,10 +178,22 @@ function hardLimits(input: DecisionInput, pr: PrFacts) {
   if (input.labels.some((l) => l.toLowerCase() === REVIEW_LABEL)) reasons.push(`The issue has the "${REVIEW_LABEL}" label.`);
   if (pr.checks === "failure") reasons.push("A check failed on the latest commit.");
   if (pr.mergeable === "conflicting") reasons.push("The pull request conflicts with its base branch.");
-  if (input.policy.requireBugbot) {
+  if (input.policy.requireBugbot && !input.policy.codexReview) {
     if (pr.bugbot.review.state === "failed") reasons.push(`Bugbot didn't complete its review (${pr.bugbot.review.conclusion}).`);
     const open = pr.bugbot.findings.filter((f) => !f.resolved && f.severity !== "low");
     if (open.length > 0) reasons.push(`Bugbot has ${open.length} unresolved medium or high finding${open.length === 1 ? "" : "s"}.`);
+  }
+  if (input.policy.codexReview && pr.codexReview) {
+    const review = pr.codexReview;
+    if (review.state === "failed") reasons.push(`Codex review didn't complete: ${review.error ?? "unknown error"}.`);
+    const open = blockingFindings(review);
+    if (open.length > 0 && review.state !== "failed") {
+      reasons.push(
+        review.round > MAX_CODEX_ROUNDS
+          ? `Codex review still has ${open.length} medium or high finding${open.length === 1 ? "" : "s"} after ${MAX_CODEX_ROUNDS} fix rounds.`
+          : `Codex review has ${open.length} medium or high finding${open.length === 1 ? "" : "s"}; sent back to the writing agent.`,
+      );
+    }
   }
   return reasons;
 }
@@ -232,7 +253,8 @@ const verificationWait = (pr: PrFacts) => `verification at ${shortSha(pr.headSha
 function waitingOn(input: DecisionInput, pr: PrFacts) {
   const waiting: string[] = [];
   if (pr.checks === "pending") waiting.push("checks");
-  if (input.policy.requireBugbot && pr.bugbot.review.state === "pending") waiting.push("Bugbot");
+  if (input.policy.requireBugbot && !input.policy.codexReview && pr.bugbot.review.state === "pending") waiting.push("Bugbot");
+  if (input.policy.codexReview && (!pr.codexReview || pr.codexReview.state === "pending")) waiting.push("Codex review");
   if (pr.mergeable === "unknown") waiting.push("GitHub's mergeability check");
   if (evidenceReasons(input, pr).length === 0 && input.evidence.state !== "verified") waiting.push(verificationWait(pr));
   return waiting;

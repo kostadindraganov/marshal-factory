@@ -159,6 +159,7 @@ function Detail({ entry, harnesses, panelTakesSecrets }: { entry: Entry; harness
   const [execution, setExecution] = useState<Execution | typeof SETTINGS_DEFAULT>(row.execution ?? SETTINGS_DEFAULT);
   const [autonomy, setAutonomy] = useState<Autonomy>(row.autonomy);
   const [requireBugbot, setRequireBugbot] = useState(row.require_bugbot);
+  const [codexReview, setCodexReview] = useState(row.codex_review ?? false);
   const [failure, setFailure] = useState<string | null>(null);
   const [savedNow, setSavedNow] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -197,6 +198,7 @@ function Detail({ entry, harnesses, panelTakesSecrets }: { entry: Entry; harness
         execution: execution === SETTINGS_DEFAULT ? null : execution,
         autonomy,
         requireBugbot,
+        codexReview,
       }),
     );
   };
@@ -327,6 +329,15 @@ function Detail({ entry, harnesses, panelTakesSecrets }: { entry: Entry; harness
             </FieldLabel>
             <FieldDescription>
               A pull request waits for Bugbot&apos;s review and doesn&apos;t merge on its own with an unresolved medium or high finding. Turn it off for a repo without Bugbot, so the factory neither waits for its review nor reads its findings.
+            </FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel>
+              <Switch checked={codexReview} onCheckedChange={setCodexReview} />
+              Codex review
+            </FieldLabel>
+            <FieldDescription>
+              Codex reviews every pull request as a second model; medium or high findings go back to the writing agent, at most twice, then to you. While it is on, it replaces Bugbot&apos;s review for this repo.
             </FieldDescription>
           </Field>
           {failure && (

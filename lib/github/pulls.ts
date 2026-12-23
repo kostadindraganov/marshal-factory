@@ -58,6 +58,7 @@ const fileSchema = z.object({
   filename: z.string(),
   additions: z.number(),
   deletions: z.number(),
+  patch: z.string().optional(),
 });
 
 const checkRunSchema = z.object({
@@ -320,6 +321,19 @@ export function pullsClient({ api, tokens }: { api: string; tokens: TokenSource 
         if (batch.length < 100) break;
       }
       return files;
+    },
+
+    /** The PR's diff as text, file patches joined; a file GitHub gives no patch for is named only. */
+    async pullDiff(url: string): Promise<string> {
+      const { repo, number } = parsePullUrl(url);
+      const parts: string[] = [];
+      for (let page = 1; page <= FILE_PAGES; page++) {
+        const { json } = await request(repo, "GET", `/repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`);
+        const batch = z.array(fileSchema).parse(json);
+        for (const f of batch) parts.push(`diff --git a/${f.filename} b/${f.filename}\n${f.patch ?? "[no patch from GitHub]"}`);
+        if (batch.length < 100) break;
+      }
+      return parts.join("\n");
     },
 
     async checkState(repo: RepoName, sha: string, { baseRef, seenAt, graceMs = DEFAULT_NO_CI_GRACE_MS, now = Date.now() }: CheckStateOptions = {}) {

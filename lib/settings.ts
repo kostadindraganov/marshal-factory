@@ -70,6 +70,7 @@ export function resolvePolicy(rows: readonly RepoSettingsRow[], repo: string): R
   return {
     autonomy: autonomySchema.catch("off").parse(row.autonomy),
     requireBugbot: row.require_bugbot,
+    codexReview: row.codex_review ?? false,
   };
 }
 

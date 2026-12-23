@@ -115,7 +115,7 @@ const repoRow = (repo: string, state: RepoRow["onboarding_state"], detail: Onboa
   autonomy: "off",
   protected_paths: null,
   max_changed_lines: null,
-  require_bugbot: true,
+  require_bugbot: true, codex_review: false,
   onboarding_state: state,
   onboarding_detail: detail,
   onboarding_started_at: null,

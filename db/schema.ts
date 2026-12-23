@@ -422,6 +422,8 @@ export const repoSettings = pgTable(
     max_changed_lines: integer("max_changed_lines"),
     /** Whether a PR waits for and is held to Bugbot's review; false for a repo without Bugbot. */
     require_bugbot: boolean("require_bugbot").notNull().default(true),
+    /** Whether Codex reviews every PR as the second model, replacing Bugbot's review for this repo. */
+    codex_review: boolean("codex_review").notNull().default(false),
     /** Where onboarding stands (lib/onboarding.ts); null for a repo registered before onboarding existed. */
     onboarding_state: onboardingState("onboarding_state"),
     /** The recipe, its PR, check results, secret names (never values), the warm image and any run in flight. */

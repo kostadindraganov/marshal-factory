@@ -170,6 +170,7 @@ export const repositoryInputSchema = z.object({
   execution: executionSchema.nullable(),
   autonomy: autonomySchema,
   requireBugbot: z.boolean({ error: "Say whether pull requests wait for Bugbot." }),
+  codexReview: z.boolean({ error: "Say whether Codex reviews pull requests." }).optional(),
 });
 export type RepositoryInput = z.input<typeof repositoryInputSchema>;
 export type RepositoryChoice = z.output<typeof repositoryInputSchema>;
@@ -187,6 +188,7 @@ export async function writeRepository(database: Db, choice: RepositoryChoice, by
       execution: choice.execution,
       autonomy: choice.autonomy,
       require_bugbot: choice.requireBugbot,
+      codex_review: choice.codexReview ?? false,
       updated_at: at,
       updated_by: by,
     })

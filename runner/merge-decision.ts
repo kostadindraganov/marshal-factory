@@ -32,6 +32,8 @@ import { mergeNow, recoverMerges, storeDecision, storedDecision, syncComments } 
 import { config } from "./config";
 import { ingestClient } from "./ops";
 import { runnerVerification, startVerification } from "./verify";
+import { ensureCodexReview } from "./codex-review";
+import type { CodexReviewRecord } from "../lib/codex-review";
 
 // The timer's pass over this machine's jobs in pr: decides whether each PR merges on its own and
 // stores the decision on the job. GitHub and the source only; a hibernated sandbox stays asleep.
@@ -47,17 +49,17 @@ import { runnerVerification, startVerification } from "./verify";
 export const RECHECK_MS = 15 * 60_000;
 
 /** `seenAt` is when the factory first saw this head, so a repo without CI is told from CI that hasn't started. */
-async function prFacts(prUrl: string, repo: RepoName, headSha: string, baseRef: string, mergeable: PrFacts["mergeable"], seenAt?: number): Promise<PrFacts> {
+async function prFacts(prUrl: string, repo: RepoName, headSha: string, baseRef: string, mergeable: PrFacts["mergeable"], seenAt?: number, codexReview?: CodexReviewRecord | null): Promise<PrFacts> {
   const [files, state, findings] = await Promise.all([
     github.pullFiles(prUrl),
     github.checkState(repo, headSha, { baseRef, seenAt, graceMs: config.factory.noCiGraceMinutes * 60_000 }),
     github.bugbotFindings(prUrl),
   ]);
-  return { headSha, mergeable, files, checks: state.checks, bugbot: { review: state.bugbot, findings } };
+  return { headSha, mergeable, files, checks: state.checks, bugbot: { review: state.bugbot, findings }, codexReview: codexReview ?? null };
 }
 
 type Evaluated =
-  | { decision: Decision; headSha: string | null; headSeenAt: number | null; review?: ReviewSummary; evidence?: HeadEvidence; runner?: RunnerVerification }
+  | { decision: Decision; headSha: string | null; headSeenAt: number | null; review?: ReviewSummary; evidence?: HeadEvidence; runner?: RunnerVerification; codexReview?: CodexReviewRecord | null }
   | "unchanged";
 
 /** The checks, with their commands, a repo's recorded recipe requires; null when the factory knows no recipe for it. */
@@ -86,10 +88,13 @@ async function changedTrust(job: Job, detail: { headSha: string; baseRef: string
 
 const sameEvidence = (a: HeadEvidence | undefined, b: HeadEvidence) => JSON.stringify(a) === JSON.stringify(b);
 
-async function evaluate(job: Job, policy: RepoPolicy, previous: MergeDecision | null, now: number, required: PlannedCheck[] | null): Promise<Evaluated> {
+async function evaluate(job: Job, policy: RepoPolicy, previous: MergeDecision | null, now: number, required: PlannedCheck[] | null, codexReview: CodexReviewRecord | null): Promise<Evaluated> {
   const sameReport = previous !== null && previous.autonomy === policy.autonomy && previous.stageEventId === job.stage_event_id;
   if (policy.autonomy === "off") {
-    return sameReport ? "unchanged" : { decision: OFF_DECISION, headSha: null, headSeenAt: null };
+    // Off still records the Codex review, which runs whatever the autonomy: it is the second
+    // model's eyes, and its findings go back to the writer even when merging stays manual.
+    const sameReview = JSON.stringify(previous?.codexReview ?? null) === JSON.stringify(codexReview);
+    return sameReport && sameReview ? "unchanged" : { decision: OFF_DECISION, headSha: codexReview?.headSha ?? null, headSeenAt: null, codexReview };
   }
   const detail = await github.pullDetail(job.pr_url!);
   // A merged or closed PR is checkPullRequests' to follow.
@@ -103,7 +108,7 @@ async function evaluate(job: Job, policy: RepoPolicy, previous: MergeDecision | 
 
   const headSeenAt = sameHead && previous.headSeenAt ? Date.parse(previous.headSeenAt) : now;
   const [pr, labels] = await Promise.all([
-    prFacts(job.pr_url!, job.repo as RepoName, detail.headSha, detail.baseRef, detail.mergeable, headSeenAt),
+    prFacts(job.pr_url!, job.repo as RepoName, detail.headSha, detail.baseRef, detail.mergeable, headSeenAt, codexReview),
     sourceFor(job.source).labels(job),
   ]);
   const decision = decideMerge({
@@ -118,7 +123,7 @@ async function evaluate(job: Job, policy: RepoPolicy, previous: MergeDecision | 
     browser: job.execution === "modal",
     trustEdits: await changedTrust(job, detail, pr, required),
   });
-  return { decision, headSha: detail.headSha, headSeenAt, review: reviewSummary(pr), evidence, runner };
+  return { decision, headSha: detail.headSha, headSeenAt, review: reviewSummary(pr), evidence, runner, codexReview };
 }
 
 /** The runner's verification record for this head: failed once it couldn't, running once it started. */
@@ -149,7 +154,8 @@ export async function decideMerges({ now = Date.now(), only }: { now?: number; o
       const policy = resolvePolicy(policies, job.repo);
       const previous = storedDecision(job);
       const { recipe, required } = requiredChecks(policies, job.repo);
-      const result = await evaluate(job, policy, previous, now, required);
+      const codexReview = policy.codexReview ? await ensureCodexReview(job, previous) : (previous?.codexReview ?? null);
+      const result = await evaluate(job, policy, previous, now, required, codexReview);
       if (result === "unchanged") {
         if (previous) await syncComments(job, previous);
         continue;
@@ -171,6 +177,7 @@ export async function decideMerges({ now = Date.now(), only }: { now?: number; o
         ...(result.review && { review: result.review }),
         ...(result.evidence && { evidence: result.evidence }),
         ...(verification && { verification }),
+        ...(result.codexReview && { codexReview: result.codexReview }),
       };
       const stored = await storeDecision(job, previous, next);
       if (stored === "gone") continue;
@@ -221,7 +228,7 @@ export async function approveMerge(id: JobId, { actor, headSha, via }: ApproveDe
     return stop("head_moved", headSha, { refused: `The pull request moved to ${detail.headSha.slice(0, 7)} since you reviewed ${headSha.slice(0, 7)}. Review the new commit first.` });
   }
   const seenAt = previous?.headSha === detail.headSha && previous.headSeenAt ? Date.parse(previous.headSeenAt) : undefined;
-  const pr = await prFacts(job.pr_url, job.repo as RepoName, detail.headSha, detail.baseRef, detail.mergeable, seenAt);
+  const pr = await prFacts(job.pr_url, job.repo as RepoName, detail.headSha, detail.baseRef, detail.mergeable, seenAt, previous?.codexReview ?? null);
   const blockers = approvalBlockers(pr);
   if (blockers.length > 0) return stop("not_mergeable", detail.headSha, { blocked: blockers.join(" ") });
   const policy = resolvePolicy(await readRepoSettings(db), job.repo);
