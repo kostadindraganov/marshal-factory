@@ -37,7 +37,8 @@ export function kaneoStopReason(task: KaneoTask | undefined, label: string, reco
   if (hadMoved && (task.status === KANEO_COLUMNS.backlog || task.status === KANEO_COLUMNS.ready)) {
     return `task moved back to ${task.status} in Kaneo`;
   }
-  if (!hasLabel(task, label)) return `the ${label} label was removed in Kaneo`;
+  // getTask omits labels; only a labels array without the label means it was removed.
+  if (Array.isArray(task.labels) && !hasLabel(task, label)) return `the ${label} label was removed in Kaneo`;
   return undefined;
 }
 

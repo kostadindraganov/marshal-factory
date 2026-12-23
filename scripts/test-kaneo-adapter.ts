@@ -23,6 +23,7 @@ assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.backlog }), "factory",
 assert.match(kaneoStopReason(task({ status: KANEO_COLUMNS.done }), "factory")!, /Done/);
 assert.match(kaneoStopReason(undefined, "factory")!, /deleted/);
 assert.equal(kaneoStopReason(task({ status: KANEO_COLUMNS.ready }), "factory", KANEO_COLUMNS.ready), undefined);
+assert.equal(kaneoStopReason({ ...task({}), labels: undefined }, "factory", KANEO_COLUMNS.inProgress), undefined);
 
 // Write-back: PR and merged land in In Review, never Done; failed requeues to Ready without factory label.
 const table = kaneoWriteBack("factory");
