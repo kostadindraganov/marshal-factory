@@ -9,7 +9,7 @@ import type { MergeDecision } from "@/lib/merge-decision";
 import { activityHref } from "@/lib/run-links";
 import { stopLine, type StopView } from "@/lib/stop";
 import { cn } from "@/lib/utils";
-import { showsDecision, whereLine, type BoardCard } from "./cards";
+import { showsDecision, showsSpinner, whereLine, type BoardCard } from "./cards";
 import { EvidenceLine } from "./evidence";
 import { formatUsd, runCost, runTitle, shortId } from "./format";
 import { jobsHref } from "./job-view";
@@ -157,7 +157,7 @@ export function StageCard({
       )}
       {card.stage === "waiting" && card.question && <p className="line-clamp-2 text-xs text-warning">{card.question}</p>}
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        {latest?.status === "active" && <Spinner className="size-2.5 shrink-0" aria-label="Working" />}
+        {showsSpinner(card.stage, latest?.status) && <Spinner className="size-2.5 shrink-0" aria-label="Working" />}
         <span className="shrink-0 font-mono">{card.jobKey ?? card.id.slice(0, 8)}</span>
         {repoLabel && <span className="min-w-0 truncate">{repoLabel}</span>}
         <span className="ms-auto flex shrink-0 items-center gap-2">
@@ -197,7 +197,7 @@ export function RunCard({
       className={cn(cardClass(selected), run.status === "ended" && "opacity-60")}
     >
       <div className="flex items-center gap-1.5 font-mono text-xs text-faint">
-        {run.status === "active" && <Spinner className="size-2.5" />}
+        {showsSpinner(run.stage, run.status) && <Spinner className="size-2.5" />}
         {run.job_key ?? shortId(run.session_id)}
       </div>
       <div className="line-clamp-2 font-medium">{runTitle(run)}</div>

@@ -16,7 +16,7 @@ import { isFinished } from "@/lib/archive";
 import { STAGES, type Stage } from "@/lib/events";
 import { stopLine } from "@/lib/stop";
 import { cn } from "@/lib/utils";
-import { harnessLine, showsDecision, whereLine, type BoardCard } from "./cards";
+import { harnessLine, showsDecision, showsSpinner, whereLine, type BoardCard } from "./cards";
 import { EvidenceLine } from "./evidence";
 import { formatUsd, spendOf } from "./format";
 import { jobsHref } from "./job-view";
@@ -67,7 +67,7 @@ function Row({
       <span className="hidden w-24 shrink-0 truncate font-mono text-xs text-muted-foreground @lg:block">{card.jobKey ?? card.id.slice(0, 8)}</span>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className="truncate">{card.title}</span>
-        {card.latest?.status === "active" && <Spinner className="size-3 shrink-0 text-muted-foreground" />}
+        {showsSpinner(card.stage, card.latest?.status) && <Spinner className="size-3 shrink-0 text-muted-foreground" />}
       </span>
       {repoLabels && <span className="hidden w-28 shrink-0 truncate text-xs text-muted-foreground @2xl:block">{card.repo && repoLabels.get(card.repo)}</span>}
       <span className={cn("hidden w-32 shrink-0 truncate text-xs @sm:block @xl:w-56", decision?.tone)}>{decision?.text}</span>

@@ -56,6 +56,16 @@ export function t3EnvironmentId(machine: Pick<MachineRow, "inventory"> | undefin
   return t3 && t3 !== UNKNOWN ? t3.environmentId : null;
 }
 
+/** Stages where the agent is actually working; pr/waiting wait on people, merged/failed are done. */
+export const WORKING_STAGES: readonly Stage[] = ["triage", "investigating", "implementing", "verifying"];
+
+/**
+ * The spinner means work in flight. A run row stays "active" while its thread lives — through
+ * pr, waiting and even merged — so the stage decides, not the run status alone.
+ */
+export const showsSpinner = (stage: Stage | null, runStatus: string | null | undefined) =>
+  runStatus === "active" && stage !== null && WORKING_STAGES.includes(stage);
+
 /** What the card can show of the harness's run: a Codex job whose report server posted has stages, and its cost once the runner read a priced usage. */
 export type CardHarness = { name: string; tracking: Tracking };
 
