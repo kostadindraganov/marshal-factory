@@ -10,7 +10,7 @@ import { NO_OVERRIDES, type SourceOverrides } from "../ticket-overrides";
 import type { Job as AnyJob, FileDraft, FiledJob, Reply, ResumePlan, SourceAdapter } from "./types";
 import { SourceGoneError } from "./types";
 
-// Kaneo board adapter: Factory Ops project, columns are status slugs.
+// Kaneo board adapter: Software Factory project, columns are status slugs.
 // Ready = to-do with the factory label; claim moves to in-progress; PR and
 // merged both land in in-review (Done is only ever set by Jarvis/Kostadin).
 export const KANEO_COLUMNS = {
@@ -25,13 +25,16 @@ type Job = AnyJob<"kaneo">;
 const FAILED_LABEL = "factory-failed";
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const hasLabel = (task: KaneoTask, label: string) => (task.labels ?? []).some((l) => same(l.name, label));
-export const kaneoKey = (task: Pick<KaneoTask, "number">) => jobKey("FO", task.number ?? 0);
+export const kaneoKey = (task: Pick<KaneoTask, "number">) => jobKey("SF", task.number ?? 0);
 
 /** Why Kaneo says a claimed task should stop, or undefined while it is still the factory's. */
-export function kaneoStopReason(task: KaneoTask | undefined, label: string): string | undefined {
+export function kaneoStopReason(task: KaneoTask | undefined, label: string, recordedState?: string): string | undefined {
   if (!task) return "the task was deleted in Kaneo";
   if (task.status === KANEO_COLUMNS.done) return "task moved to Done in Kaneo";
-  if (task.status === KANEO_COLUMNS.backlog || task.status === KANEO_COLUMNS.ready) {
+  // A just-claimed task still sits in Ready until announceClaim moves it; that is
+  // not a move back. Only stop when we had already recorded In Progress/In Review.
+  const hadMoved = recordedState === KANEO_COLUMNS.inProgress || recordedState === KANEO_COLUMNS.inReview;
+  if (hadMoved && (task.status === KANEO_COLUMNS.backlog || task.status === KANEO_COLUMNS.ready)) {
     return `task moved back to ${task.status} in Kaneo`;
   }
   if (!hasLabel(task, label)) return `the ${label} label was removed in Kaneo`;
@@ -254,7 +257,7 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
         } catch (error) {
           if (!gone(error)) throw error;
         }
-        const reason = kaneoStopReason(task, d.limits.label);
+        const reason = kaneoStopReason(task, d.limits.label, job.source_state.state);
         if (reason) wanted.push({ job, reason });
       }
       return wanted;
@@ -269,7 +272,7 @@ export function createKaneoAdapter(load: () => KaneoDeps | Promise<KaneoDeps>): 
         if (!gone(error)) throw error;
         return { stop: true, reopen: false };
       }
-      const reason = kaneoStopReason(task, d.limits.label);
+      const reason = kaneoStopReason(task, d.limits.label, job.source_state.state);
       if (!reason) return { stop: false };
       return { stop: true, reopen: task!.status === KANEO_COLUMNS.inProgress };
     },
