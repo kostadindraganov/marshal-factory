@@ -11,10 +11,11 @@ export type Feed<Row> = {
 export type FeedStatus = "live" | "connecting" | "off";
 
 const POLL_MS = 4000;
-const DATE_KEYS = /(?:_at|At|_date|Date)$/;
+// `at` alone too: events and audit rows carry their timestamp in a bare `at` column.
+const DATE_KEYS = /(?:^at$|_at|At|_date|Date)$/;
 
 /** JSON rows carry ISO strings where SSR rows carry Dates; revive them. */
-function revive<Row>(rows: Row[]): Row[] {
+export function reviveRows<Row>(rows: Row[]): Row[] {
   for (const row of rows as Record<string, unknown>[]) {
     if (!row || typeof row !== "object") continue;
     for (const [key, value] of Object.entries(row)) {
@@ -39,7 +40,7 @@ function useLiveFeed<Row>(feed: Feed<Row>, path: string) {
         if (!res.ok) throw new Error(String(res.status));
         const data = (await res.json()) as { rows?: Row[] };
         if (!stopped && Array.isArray(data.rows)) {
-          setRows(revive(data.rows));
+          setRows(reviveRows(data.rows));
           setStatus("live");
         }
       } catch {
